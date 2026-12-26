@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { COMMON, CODES, currencyName, money, decimals, roundTo } from './currencies.js';
 import { parseExpenses, CATEGORIES, PAYMENTS } from './parse.js';
-import { getRate, getEstimate, refreshLatest } from './fx.js';
+import { getRate, getEstimate, refreshLatest, canImprove } from './fx.js';
 import { usdOf, summarise, toCSV, toPDF } from './report.js';
 import { canListen, listen } from './speech.js';
 import { today, addDays, showDate, showRange } from './dates.js';
@@ -273,11 +273,11 @@ async function convertPending() {
       const est = await getEstimate(c);
       if (est) state.estimates[c] = est;
     }
-    for (const e of state.expenses.filter((x) => !x.rate && x.currency !== 'USD')) {
+    for (const e of state.expenses.filter(canImprove)) {
       const r = await getRate(e.currency, e.date).catch(() => null);
       const now = state.expenses.find((x) => x.id === e.id);
       // It may have been edited or deleted while the rate was loading
-      if (!r || !now || now.currency !== e.currency || now.date !== e.date) continue;
+      if (!r || !now || now.currency !== e.currency || now.date !== e.date || (now.rate && r.rateDate <= now.rateDate)) continue;
       Object.assign(now, r);
       await db.write([['expenses', now.id, now]]);
     }

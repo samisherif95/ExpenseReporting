@@ -9,6 +9,9 @@ const urls = (day) => [
   `https://${day}.currency-api.pages.dev/v1/currencies/usd.min.json`,
 ];
 class Offline extends Error {}
+const utcToday = () => new Date().toISOString().slice(0, 10);
+const SETTLED_DAYS = 5; // after this, a missing day is taken as never published
+const MAX_AGE_DAYS = 3; // older "latest" rates only count as an estimate
 
 const inflight = new Map();
 function fetchDay(day) {
@@ -38,7 +41,8 @@ async function ratesFor(day) {
   for (let back = 0; back < 4; back++) {
     const got = await fetchDay(addDays(day, -back));
     if (got) {
-      await db.write([['rates', day, got]]);
+      // A recent day's own file may still be on its way, so only keep a stand-in once it is settled.
+      if (back === 0 || day < addDays(utcToday(), -SETTLED_DAYS)) await db.write([['rates', day, got]]);
       return got;
     }
   }
@@ -47,9 +51,11 @@ async function ratesFor(day) {
 
 export async function refreshLatest() {
   const saved = await db.get('rates', 'latest');
-  if (saved?.fetched && Date.now() - saved.fetched < 3 * 3600e3) return saved;
-  const got = await fetchDay('latest');
-  if (!got) return saved;
+  if (saved && (saved.date >= utcToday() || Date.now() - saved.fetched < 3600e3)) return saved;
+  // Ask by date first: the hosts can serve an old copy under the name "latest".
+  let got = null;
+  for (const day of [utcToday(), addDays(utcToday(), -1), addDays(utcToday(), -2), 'latest']) if ((got = await fetchDay(day))) break;
+  if (!got || (saved && got.date < saved.date)) return saved;
   const next = { ...got, fetched: Date.now() };
   await db.write([['rates', 'latest', next]]);
   return next;
@@ -64,10 +70,15 @@ const pick = (rates, currency) => {
 export async function getRate(currency, date) {
   if (currency === 'USD') return { rate: 1, rateDate: date };
   // Today's file appears part-way through the UTC day, so recent dates use the newest one.
-  const utcToday = new Date().toISOString().slice(0, 10);
-  if (date >= utcToday || date >= today()) return pick(await refreshLatest(), currency);
+  if (date >= utcToday()) {
+    const latest = await refreshLatest();
+    return latest?.date >= addDays(utcToday(), -MAX_AGE_DAYS) ? pick(latest, currency) : null;
+  }
   return pick(await ratesFor(date), currency);
 }
+
+/** True while a newer rate, closer to the day of the expense, may still be published. */
+export const canImprove = (e) => e.currency !== 'USD' && (!e.rate || (e.rateDate < e.date && e.date >= addDays(utcToday(), -SETTLED_DAYS)));
 
 /** Best guess from rates already on the phone, for use while offline. */
 export async function getEstimate(currency) {

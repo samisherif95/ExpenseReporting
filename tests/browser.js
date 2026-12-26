@@ -18,6 +18,8 @@ const url = `http://localhost:${server.address().port}/`;
 
 const RATES = { '2026-12-23': { eur: 0.93568226, gbp: 0.78, egp: 53.9 }, '2026-12-26': { eur: 0.93374082, gbp: 0.78103498, egp: 53.87912725 }, '2026-12-25': null, '2026-12-24': { eur: 0.93568226, gbp: 0.78290361, egp: 53.88937008 } };
 RATES.latest = RATES['2026-12-26'];
+const real = { ...RATES };
+let latestDate = '2026-12-26';
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: shots ? 2 : 1, isMobile: true, hasTouch: true, timezoneId: 'Europe/London', acceptDownloads: true });
 let online = true;
@@ -28,7 +30,7 @@ await ctx.route(/jsdelivr|pages\.dev/, (route) => {
   asked.push(u);
   if (u.includes('jsdelivr') && day === '2026-12-24') return route.fulfill({ status: 503 }); // second host must take over
   const usd = RATES[day];
-  return usd ? route.fulfill({ json: { date: day === 'latest' ? '2026-12-26' : day, usd }, headers: { 'access-control-allow-origin': '*' } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
+  return usd ? route.fulfill({ json: { date: day === 'latest' ? latestDate : day, usd }, headers: { 'access-control-allow-origin': '*' } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
 });
 await ctx.addInitScript(() => {
   window.SpeechRecognition = class {
@@ -74,7 +76,20 @@ await page.waitForSelector('[data-act=save]');
 await page.evaluate(() => { window.sayDelay = 0; });
 await page.waitForFunction(() => /\$57\.62/.test(document.querySelector('.convert').textContent));
 await shot('5-review');
+
+// Rates go from badly out of date, to two days old, to today's
+Object.assign(RATES, { '2026-12-26': null, '2026-12-24': null }); latestDate = '2026-12-10';
+await page.click('[data-act=close]');
+await page.evaluate(() => new Promise((ok) => { indexedDB.open('trip-expenses').onsuccess = (e) => { const tx = e.target.result.transaction('rates', 'readwrite'); tx.objectStore('rates').clear(); tx.oncomplete = ok; }; }));
+await say('took xyz company out to dinner spent 45£');
 await save();
+await waitTotal('≈ $57.62');
+const later = async (time) => { await page.clock.setFixedTime(new Date(`2026-12-26T${time}Z`)); await page.evaluate(() => dispatchEvent(new Event('online'))); };
+RATES['2026-12-24'] = real['2026-12-24'];
+await later('19:30:00');
+await waitTotal('$57.48');
+RATES['2026-12-26'] = real['2026-12-26']; latestDate = '2026-12-26';
+await later('21:00:00');
 await waitTotal('$57.62');
 
 // Two at once, on an earlier day whose first rate host is down: 20 and 15 / 0.78290361

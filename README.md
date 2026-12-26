@@ -26,7 +26,8 @@ The microphone only works on a secure (https) address. With GitHub Pages: **Sett
 
 - Records and receipts are stored only on the phone. Losing the phone or clearing browser data loses them, so use **Save a backup** (tap the trip name).
 - Speech is turned into text by the phone's own service (Apple or Google). Only the date is sent to the exchange rate service, never the expenses.
-- Rates are published once a day by [exchange-api](https://github.com/fawazahmed0/exchange-api), with history from March 2024. Card companies add their own margin, so a statement can differ slightly.
+- Rates are daily, not minute by minute. The app checks for the newest whenever it is opened online, shows the date of the rate, marks anything more than 3 days old as an estimate (≈), and updates an expense if its own day's rate is published later.
+- Rates are published by [exchange-api](https://github.com/fawazahmed0/exchange-api), with history from March 2024. Card companies add their own margin, so a statement can differ slightly.
 - Voice understands English. The PDF supports Western European letters only; the CSV supports all.
 
 ## Development
