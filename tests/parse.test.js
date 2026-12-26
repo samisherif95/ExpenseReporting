@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { CODES } from '../js/currencies.js';
 import { parseExpenses, wordsToDigits } from '../js/parse.js';
 
 const now = '2026-12-26'; // a Saturday
@@ -63,6 +64,21 @@ const cases = [
   ['met David for coffee £9', [{ amount: 9, client: 'David' }]],
   ['dinner cost 45 pounds and I left a 5 pound tip', [{ amount: 50 }]],
   ['lunch 20 pounds on my card', [{ amount: 20, payment: 'Personal card', description: 'Lunch' }]],
+  ['taxi 500 taka', [{ amount: 500, currency: 'BDT', description: 'Taxi' }]],
+  ['taxi 500 hryvnia', [{ amount: 500, currency: 'UAH' }]],
+  ['lunch 80 soles', [{ amount: 80, currency: 'PEN' }]],
+  ['lunch 3000 birr', [{ amount: 3000, currency: 'ETB' }]],
+  ['lunch 9000 colones', [{ amount: 9000, currency: 'CRC' }]],
+  ['lunch 900000 lira', [{ currency: 'LBP' }], 'LBP'],
+  ['lunch 900 lira', [{ currency: 'TRY' }]],
+  ['taxi 50 Zambian kwacha', [{ amount: 50, currency: 'ZMW' }]],
+  ['lunch with Bob 45 pounds', [{ amount: 45, currency: 'GBP', client: 'Bob' }]],
+  ['lunch with bob 45', [{ amount: 45, currency: 'GBP' }]],
+  ['taxi 500 zorkmids', [{ amount: 500, currency: 'GBP', unknownCurrency: 'zorkmids' }]],
+  ['spent 15 minibar', [{ amount: 15 }]],
+  ['spent 45 taxi', [{ amount: 45, unknownCurrency: '' }]],
+  ['paid 45 yesterday for lunch', [{ amount: 45, unknownCurrency: '' }]],
+  ['dinner 45 company card', [{ amount: 45, unknownCurrency: '' }]],
   ['tried a restaurant, 40 pounds', [{ amount: 40, currency: 'GBP' }]],
 ];
 for (const [said, want, trip] of cases) test(said, () => {
@@ -74,3 +90,7 @@ test('number words', () => {
   for (const [a, b] of [['one hundred and five', '105'], ['twelve', '12'], ['three point five', '3.5'], ['2 thousand', '2000'], ['ninety-nine', '99'], ['one million two hundred thousand', '1200000'], ['someone paid', 'someone paid']]) assert.equal(wordsToDigits(a), b);
 });
 test('empty speech gives nothing', () => assert.deepEqual(run('  '), []));
+test('every listed currency is understood by its code', () => {
+  assert.equal(new Set(CODES).size, CODES.length);
+  for (const c of CODES) assert.equal(run(`taxi 7 ${c}`)[0].currency, c);
+});

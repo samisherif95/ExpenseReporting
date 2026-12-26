@@ -125,7 +125,7 @@ function findDate(text, now) {
 
 // ---------- amounts ----------
 const VERB = /(?:\b(?:spent|paid|pay|cost(?:s|ing)?|charged(?: me)?|was|were|total(?:led|ed|ling)?(?: of)?|came to|come to|for about|bill(?: of)?|it's|is)(?: (?:me|us|about|around|roughly|a total of|to))*|:)\s*$/i;
-const NOT_MONEY_AFTER = /^\s*(?:%|percent|people|persons?|guests?|colleagues?|clients?|of us|others?|nights?|days?|weeks?|hours?|hrs?|minutes?|mins?|km|kilomet|miles?|am\b|pm\b|a\.m|p\.m|o'?clock|star|x\b)/i;
+const NOT_MONEY_AFTER = /^\s*(?:%|percent|people|persons?|guests?|colleagues?|clients?|of us|others?|nights?|days?|weeks?|hours?|hrs?|minutes?|mins?|km|kilomet(?:er|re)s?|miles?|am|pm|a\.m|p\.m|o'?clock|star|x)(?![a-z])/i;
 const NOT_MONEY_BEFORE = /\b(?:room|flight|gate|terminal|platform|number|table|seat|party of|group of|line|route|bus|pier)\s*$/i;
 
 function findAmounts(text, tripCurrency) {
@@ -252,6 +252,14 @@ function describe(text) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+// "500 zorkmids": a word right after a bare amount that is not part of the
+// expense may be a currency the app does not know. Returned so it can be queried.
+const ORDINARY = /^(?:for|on|and|with|at|to|in|from|then|plus|by|using|via|including|includes?|total|each|per|a|an|the|my|cash|card|company|personal|corporate|client|business|credit|debit|as|after|before|because|when|while|during|near|around|about|of|or|but|i|we|it|was|spent|paid|cost|altogether|all|only|exactly|please|bucks|today|yesterday)$/i;
+function unknownCurrency(after) {
+  const word = after.match(/^ ?([\p{L}'’]{3,})/u)?.[1];
+  return word && !ORDINARY.test(word) && !CATEGORY_WORDS.some(([, re]) => re.test(word)) ? word : '';
+}
+
 /**
  * @param {string} raw what was said
  * @param {{tripCurrency: string, now: string, payment?: string}} ctx
@@ -317,6 +325,7 @@ export function parseExpenses(raw, { tripCurrency, now, payment = PAYMENTS[0] })
       place: findPlace(flat),
       payment: paid,
       date: carried || now,
+      unknownCurrency: amt && !amt.currency && amt.strength < 3 ? unknownCurrency(masked.slice(amt.end)) : '',
     });
   });
   return drafts;

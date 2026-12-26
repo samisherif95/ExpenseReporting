@@ -177,6 +177,8 @@ async function drawConversion(i) {
     text = r ? `${money(f.amount * r.rate, 'USD')} at the ${showDate(r.rateDate, { day: 'numeric', month: 'short' })} rate`
       : est ? `≈ ${money(f.amount * est.rate, 'USD')}, estimate until you are online` : 'Will convert to dollars when a rate is available';
   }
+  const { unknown, expense } = forms[i];
+  if (unknown && f.currency === expense.currency && f.amount > 0) { text = `I do not know the currency “${unknown}”, so I used ${currencyName(f.currency)}. Please choose the right one. ${text}`; warn = true; }
   if (same && !warn) { text += `${text ? '. ' : ''}You already have this amount on this day: ${same.description || same.category}.`; warn = true; }
   if (convertTurn[i] === turn && out.isConnected) { out.textContent = text; out.classList.toggle('warn', warn); }
 }
@@ -191,7 +193,7 @@ function review(text) {
   const t = trip();
   const drafts = parseExpenses(text, { tripCurrency: t.currency, now: today(), payment: t.payment });
   if (!drafts.length) return typeIt();
-  forms = drafts.map((d) => ({ expense: { ...d, id: newId(), tripId: t.id, usdActual: null, heard: text }, isNew: true }));
+  forms = drafts.map(({ unknownCurrency, ...d }) => ({ unknown: unknownCurrency, expense: { ...d, id: newId(), tripId: t.id, usdActual: null, heard: text }, isNew: true }));
   openForms(drafts.length > 1 ? `${drafts.length} expenses` : 'Is this right?', text,
     html`${canListen ? html`<button class="alt" data-act="speak">Say it again</button>` : ''}`);
 }
