@@ -12,8 +12,8 @@ export function usdOf(e, estimates = {}) {
 }
 
 export function summarise(expenses, estimates = {}) {
-  const s = { total: 0, owed: 0, company: 0, estimated: 0, missing: 0, noReceipt: 0, count: expenses.length, categories: [], currencies: [], clients: [] };
-  const maps = { categories: new Map(), currencies: new Map(), clients: new Map() };
+  const s = { total: 0, owed: 0, company: 0, estimated: 0, missing: 0, noReceipt: 0, count: expenses.length, categories: [], currencies: [], clients: [], payments: [] };
+  const maps = { categories: new Map(), currencies: new Map(), clients: new Map(), payments: new Map() };
   const add = (map, key, usd, amount) => {
     const row = map.get(key) || { name: key, usd: 0, amount: 0, count: 0 };
     row.usd = roundTo(row.usd + usd, 'USD'); row.amount += amount; row.count++;
@@ -22,12 +22,13 @@ export function summarise(expenses, estimates = {}) {
   for (const e of expenses) {
     const { value, kind } = usdOf(e, estimates);
     s.total += value;
-    if (e.payment === 'Company card') s.company += value; else s.owed += value;
+    if (e.company ?? e.payment === 'Company card') s.company += value; else s.owed += value;
     if (kind === 'estimate') s.estimated++;
     if (kind === 'none') s.missing++;
     if (!e.hasReceipt) s.noReceipt++;
     add(maps.categories, e.category, value, 0);
     add(maps.currencies, e.currency, value, e.amount);
+    add(maps.payments, e.payment, value, 0);
     if (e.client) add(maps.clients, e.client, value, 0);
   }
   for (const k of ['total', 'owed', 'company']) s[k] = roundTo(s[k], 'USD');
@@ -104,7 +105,7 @@ export async function toPDF(trip, expenses, est, getReceipt) {
     head: [['Date', 'Expense', 'Category', 'Paid with', 'Amount', 'Rate', 'USD', 'Rcpt']],
     body: list.map((e) => [showDate(e.date, { day: 'numeric', month: 'short' }),
       pdfText([e.description || e.category, [e.client && `Client: ${e.client}`, e.place && `At: ${e.place}`].filter(Boolean).join('  ')].filter(Boolean).join('\n')),
-      e.category, e.payment, `${e.amount.toFixed(decimals(e.currency))} ${e.currency}`, rateNote(e, est),
+      e.category, pdfText(e.payment), `${e.amount.toFixed(decimals(e.currency))} ${e.currency}`, rateNote(e, est),
       usdOf(e, est).kind === 'none' ? '-' : usdOf(e, est).value.toFixed(2), receiptNo.has(e.id) ? `#${receiptNo.get(e.id)}` : '']),
     foot: [[{ content: 'Total USD', colSpan: 6, styles: { halign: 'right' } }, { content: s.total.toFixed(2), styles: { halign: 'right' } }, '']],
     showFoot: 'lastPage', footStyles: { fontStyle: 'bold', fontSize: 10 },
@@ -119,6 +120,7 @@ export async function toPDF(trip, expenses, est, getReceipt) {
   });
   totals('By category', s.categories.map((c) => [c.name, c.usd.toFixed(2)]));
   totals('By currency', s.currencies.map((c) => [c.name, c.amount.toFixed(decimals(c.name)), c.usd.toFixed(2)]), 'Spent');
+  if (s.payments.length > 1) totals('By card or cash', s.payments.map((c) => [pdfText(c.name), c.usd.toFixed(2)]));
   if (s.clients.length) totals('By client', s.clients.map((c) => [pdfText(c.name), c.usd.toFixed(2)]));
 
   for (const e of list.filter((x) => x.hasReceipt)) {

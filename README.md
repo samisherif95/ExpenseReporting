@@ -11,6 +11,7 @@ A phone app for work trips. Tap the microphone, say what you spent, and get an e
 - **Natural phrasing.** "Yesterday", "on the 5th", "two nights at 150 a night", "plus 10 pounds tip", "45, no sorry, 54 pounds", "on the company card".
 - **Dollars.** Uses the market rate for the day the money was spent. You can enter the exact dollars from the card statement instead.
 - **Trips.** Each trip has its own currency, so "pounds" means Egyptian pounds on a Cairo trip.
+- **Your own cards.** Add cards by nickname, personal or company, and say "on my Amex". Reports total each card.
 - **Receipts.** Attach a photo; it goes into the PDF.
 - **Reports.** PDF or CSV spreadsheet, with totals by category, currency and client, and what is owed back versus on the company card.
 - **Works offline.** Type expenses with no signal; they get an estimated rate that is corrected later. Voice usually needs a signal.

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cardProblem } from '../js/cards.js';
 import { CODES } from '../js/currencies.js';
 import { parseExpenses, wordsToDigits } from '../js/parse.js';
 
@@ -93,4 +94,34 @@ test('empty speech gives nothing', () => assert.deepEqual(run('  '), []));
 test('every listed currency is understood by its code', () => {
   assert.equal(new Set(CODES).size, CODES.length);
   for (const c of CODES) assert.equal(run(`taxi 7 ${c}`)[0].currency, c);
+});
+
+const cards = [{ id: 1, name: 'Amex', last4: '', company: false }, { id: 2, name: 'Chase Sapphire', last4: '1234', company: false },
+  { id: 3, name: 'Chase Freedom', last4: '5678', company: false }, { id: 4, name: 'Delta', last4: '', company: false }, { id: 5, name: 'Barclays Business', last4: '', company: true }];
+for (const [said, ...want] of [
+  ['taxi 20 pounds on my amex', 'Amex:20:Taxi'],
+  ['taxi 20 pounds on American Express', 'Amex:20:Taxi'],
+  ['taxi 20 on my amex card', 'Amex:20:Taxi'],
+  ['on my amex taxi 20 pounds', 'Amex:20:Taxi'],
+  ['flew on Delta to Paris 300 dollars', 'Personal card:300:Flew on Delta to Paris'],
+  ['upgrade on my Delta flight 90 dollars', 'Personal card:90:Upgrade on my Delta flight'],
+  ['lunch 15 pounds with the Chase Sapphire', 'Chase Sapphire 1234:15:Lunch'],
+  ['lunch 15 pounds on the sapphire', 'Chase Sapphire 1234:15:Lunch'],
+  ['lunch 15 pounds on Chase', 'Personal card:15:Lunch on Chase'],
+  ['lunch 15 pounds card ending 5678', 'Chase Freedom 5678:15:Lunch'],
+  ['lunch 15 pounds on card ending in 5678', 'Chase Freedom 5678:15:Lunch'],
+  ['dinner with Chase 80 pounds', 'Personal card:80:Dinner with Chase'],
+  ['Delta flight 300 dollars', 'Personal card:300:Delta flight'],
+  ['Delta flight 300 dollars on my Delta card', 'Delta:300:Delta flight'],
+  ['taxi 20 pounds on my amex and lunch 15 pounds on the freedom card', 'Amex:20:Taxi', 'Chase Freedom 5678:15:Lunch'],
+  ['taxi 20 pounds on my amex lunch 15 pounds on sapphire', 'Amex:20:Taxi', 'Chase Sapphire 1234:15:Lunch'],
+  ['hotel 200 pounds on the company card', 'Barclays Business:200:Hotel'],
+  ['taxi 20 pounds cash', 'Cash:20:Taxi'],
+  ['yesterday 20 pounds taxi 15 pounds lunch', 'Personal card:20:Taxi', 'Personal card:15:Lunch'],
+]) test(`card: ${said}`, () => assert.deepEqual(parseExpenses(said, { tripCurrency: 'GBP', now, cards }).map((e) => `${e.payment}:${e.amount}:${e.description}`), want));
+test('"my card" means the usual personal card', () => assert.equal(parseExpenses('taxi 20 on my card', { tripCurrency: 'GBP', now, cards, payment: 'Amex' })[0].payment, 'Amex'));
+test('card names are checked', () => {
+  assert.match(cardProblem({ name: '4111 1111 1111 1111', last4: '' }, []), /full card number/);
+  assert.match(cardProblem({ name: 'amex', last4: '' }, cards), /already/);
+  assert.equal(cardProblem({ name: 'Amex', last4: '9999' }, cards), '');
 });

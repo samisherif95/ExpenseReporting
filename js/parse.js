@@ -1,10 +1,10 @@
 // Turns a spoken sentence into one or more expenses. Runs entirely on the
 // phone: no account, no API key, works offline.
 import { SYMBOL_RE, CODE_RE, NAME_RE, resolveCurrency, roundTo } from './currencies.js';
+import { BUILT_IN, cardRules, isCompany, cardLabel } from './cards.js';
 import { iso, toDate, addDays } from './dates.js';
 
 export const CATEGORIES = ['Meals', 'Client meals', 'Taxi & transport', 'Flights', 'Hotel', 'Phone & internet', 'Entertainment', 'Gifts', 'Supplies', 'Tips & fees', 'Other'];
-export const PAYMENTS = ['Personal card', 'Cash', 'Company card'];
 
 // ---------- numbers ----------
 const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
@@ -150,7 +150,7 @@ function findAmounts(text, tripCurrency) {
     } else if (/[\w.:/-]$/.test(pre) || /^(?:[a-z\d]|[:/-]\d)/i.test(post)) continue;
     else if (NOT_MONEY_AFTER.test(post) || NOT_MONEY_BEFORE.test(pre)) continue;
     else if (VERB.test(pre)) strength = 2;
-    else if (/^\s*(?:$|[,.;]|(?:for|on|and|with|at|to|in|from|then|plus)\b)/i.test(post) && !(/\bfor\s*$/i.test(pre) && value <= 12)) strength = 2;
+    else if (/^\s*(?:$|[,.;\u0001\u0003]|(?:for|on|and|with|at|to|in|from|then|plus)\b)/i.test(post) && !(/\bfor\s*$/i.test(pre) && value <= 12)) strength = 2;
     else strength = 1;
     if (value > 0) found.push({ start, end, value, currency, strength });
   }
@@ -169,14 +169,16 @@ function split(text, amounts) {
     const between = text.slice(a, b);
     // Skip a separator that sits right after a preposition phrase start ("for Bob and Ann")
     const seps = [...between.matchAll(SEP)];
-    const leading = text.slice(i > 1 ? cuts[i - 2][1] : 0, amounts[i - 1].start).replace(FILLER, '').trim();
+    const leading = text.slice(i > 1 ? cuts[i - 2][1] : 0, amounts[i - 1].start).replace(/[\u0001\u0003]+/g, ' ').replace(FILLER, '').trim();
     if (seps.length) {
       // Amount said first ("20 for tea and cake, 15 for a taxi"): cut at the last
       // separator. Amount said last: cut at the first one.
       const s = leading ? seps[0] : seps[seps.length - 1];
       cuts.push([a + s.index, a + s.index + s[0].length]);
     } else {
-      cuts.push(leading ? [a, a] : [b, b]);
+      // "taxi 20 pounds on my Visa lunch 15 pounds": the card belongs to the taxi
+      const card = between.match(/^\s*\u0003+/)?.[0].length || 0;
+      cuts.push(leading ? [a + card, a + card] : [b, b]);
     }
   }
   const out = [];
@@ -243,6 +245,26 @@ const PAY_RULES = [
   ['Cash', /\s*\b(?:(?:in|with|using|by)\s+)?cash\b/i],
 ];
 
+// Which card (or cash) each part of the sentence names, with its position.
+function findPayments(text, cards, usual) {
+  const company = cards.filter((c) => c.company);
+  const generic = {
+    // "my card" means the usual one if that is a personal card, and so on
+    'Personal card': !isCompany(usual, cards) && usual !== 'Cash' ? usual : 'Personal card',
+    'Company card': isCompany(usual, cards) ? usual : company.length === 1 ? cardLabel(company[0]) : 'Company card',
+    Cash: 'Cash',
+  };
+  const rules = [...cardRules(cards), ...PAY_RULES.map(([name, re]) => [re, generic[name]])];
+  const found = [];
+  for (const [re, payment] of rules) {
+    for (let m; (m = text.match(re));) {
+      found.push({ payment, start: m.index, end: m.index + m[0].length });
+      text = text.slice(0, m.index) + '\u0003'.repeat(m[0].length) + text.slice(m.index + m[0].length);
+    }
+  }
+  return { text, found };
+}
+
 function describe(text) {
   let s = text.replace(/\s+/g, ' ');
   // drop what is left hanging where the amount was
@@ -262,10 +284,10 @@ function unknownCurrency(after) {
 
 /**
  * @param {string} raw what was said
- * @param {{tripCurrency: string, now: string, payment?: string}} ctx
+ * @param {{tripCurrency: string, now: string, payment?: string, cards?: object[]}} ctx
  * @returns {Array<object>} at least one draft; amount is null if none was heard
  */
-export function parseExpenses(raw, { tripCurrency, now, payment = PAYMENTS[0] }) {
+export function parseExpenses(raw, { tripCurrency, now, payment = BUILT_IN[0], cards = [] }) {
   const text = normalise(raw);
   if (!text) return [];
   // Blank dates out first so "the 5th" is never taken for money. Same length keeps offsets.
@@ -275,6 +297,8 @@ export function parseExpenses(raw, { tripCurrency, now, payment = PAYMENTS[0] })
     dates.push(d);
     masked = masked.slice(0, d.start) + '\u0001'.repeat(d.end - d.start) + masked.slice(d.end);
   }
+  const paid = findPayments(masked, cards, payment);
+  masked = paid.text;
   let amounts = findAmounts(masked, tripCurrency);
   const strong = amounts.filter((a) => a.strength >= 2);
   amounts = strong.length ? strong : amounts.slice(-1);
@@ -296,7 +320,7 @@ export function parseExpenses(raw, { tripCurrency, now, payment = PAYMENTS[0] })
     }
     const own = dates.find((d) => d.start >= from && d.start < to);
     if (own) carried = own.date;
-    body = body.replace(/\u0001+/g, ' ');
+    body = body.replace(/[\u0001\u0003]+/g, ' ');
 
     const prev = drafts[drafts.length - 1];
     const rest = body.replace(/\u0002/g, ' ').replace(/\s+/g, ' ').trim();
@@ -307,8 +331,6 @@ export function parseExpenses(raw, { tripCurrency, now, payment = PAYMENTS[0] })
       return;
     }
 
-    let paid = payment;
-    for (const [name, re] of PAY_RULES) if (re.test(body)) { paid = name; body = body.replace(re, ' '); break; }
     // Read names from each side of the amount, so it never bridges two phrases
     const flat = body.replace(/\s*\u0002\s*/g, ' , ').replace(/\s+/g, ' ').trim();
     const client = findClient(flat);
@@ -323,7 +345,7 @@ export function parseExpenses(raw, { tripCurrency, now, payment = PAYMENTS[0] })
       category: categorise(flat, client),
       client,
       place: findPlace(flat),
-      payment: paid,
+      payment: paid.found.find((p) => p.start >= from && p.start < to)?.payment || payment,
       date: carried || now,
       unknownCurrency: amt && !amt.currency && amt.strength < 3 ? unknownCurrency(masked.slice(amt.end)) : '',
     });

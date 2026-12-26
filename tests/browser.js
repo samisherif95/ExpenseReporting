@@ -53,6 +53,7 @@ const shot = async (n) => { if (shots) { await page.waitForTimeout(150); await p
 const total = () => page.locator('.total').innerText();
 const waitTotal = (t) => page.waitForFunction((x) => document.querySelector('.total')?.textContent === x, t, { timeout: 5000 }).catch(async () => assert.equal(await total(), t));
 const say = async (s) => { await page.evaluate((x) => { window.say = x; }, s); await page.click('[data-act=speak]'); await page.waitForSelector('[data-act=save]'); };
+const saveCard = async () => { await page.click('#card .go'); await page.waitForSelector('#card', { state: 'hidden' }); };
 const save = () => page.click('[data-act=save]');
 
 await page.goto(url);
@@ -154,6 +155,40 @@ await page.waitForSelector('#typed');
 assert.match(await page.locator('.said').innerText(), /blocked/);
 await page.click('[data-act=close]');
 
+// Cards: added from the review screen, heard by voice, renamed everywhere
+await page.evaluate(() => { window.micError = null; });
+await say('lunch 10 pounds');
+await page.selectOption('[name=payment]', '+ Add a card');
+await page.fill('#c-name', '4111 1111 1111 1111');
+await page.click('#card .go');
+assert.match(await page.locator('#card .convert').innerText(), /full card number/);
+await page.fill('#c-name', 'Amex');
+await shot('12-card');
+await saveCard();
+assert.equal(await page.inputValue('[name=payment]'), 'Amex');
+assert.equal(await page.inputValue('[name=amount]'), '10', 'the expense being entered is kept');
+await page.selectOption('[name=payment]', '+ Add a card');
+await page.click('#card [data-act=close-card]');
+assert.equal(await page.inputValue('[name=payment]'), 'Amex', 'backing out keeps the earlier choice');
+await save();
+await waitTotal('$235.82');
+await say('taxi 10 pounds on my amex');
+assert.equal(await page.inputValue('[name=payment]'), 'Amex');
+await save();
+await waitTotal('$248.62');
+await page.click('[data-act=trips]');
+await page.click('[data-act=cards]');
+await page.click('[data-act=edit-card]');
+await page.fill('#c-name', 'Amex Gold');
+await page.selectOption('#c-kind', 'Company card');
+await saveCard();
+await shot('13-cards');
+await page.click('[data-act=close]');
+await page.click('[data-act=report]');
+assert.match(await page.locator('#sheet').innerText(), /\$212\.33 to be paid back/);
+assert.match(await page.locator('#sheet').innerText(), /Amex Gold\s+\$25\.60/);
+await page.click('[data-act=close]');
+
 // Report files
 await page.click('[data-act=report]');
 await shot('9-report');
@@ -161,7 +196,7 @@ const grab = async (act) => { const [d] = await Promise.all([page.waitForEvent('
 const pdf = await grab('pdf');
 assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
 assert.equal((pdf.toString('latin1').match(/\/Type \/Page\b/g) || []).length, 2, 'report page plus one receipt');
-assert.equal((await grab('csv')).toString().trim().split('\r\n').length, 6);
+assert.equal((await grab('csv')).toString().trim().split('\r\n').length, 8);
 await page.click('[data-act=close]');
 
 // Backup, wipe, restore
@@ -171,14 +206,20 @@ const saved = await grab('backup');
 await page.click('[data-act=edit-trip]');
 await page.click('[data-act=delete-trip]');
 await page.waitForSelector('.empty');
+await page.evaluate(() => new Promise((ok) => { indexedDB.open('trip-expenses').onsuccess = (e) => { const tx = e.target.result.transaction('settings', 'readwrite'); tx.objectStore('settings').delete('cards'); tx.oncomplete = ok; }; }));
+await page.reload();
 await page.setInputFiles('#restore', { name: 'b.json', mimeType: 'application/json', buffer: saved });
-await waitTotal('$223.02');
+await waitTotal('$248.62');
+await page.click('[data-act=trips]');
+await page.click('[data-act=cards]');
+assert.match(await page.locator('#sheet').innerText(), /Amex Gold/);
+await page.click('[data-act=close]');
 
 // Opens with no connection at all, with the data still there
 await page.evaluate(() => navigator.serviceWorker.ready);
 server.close(); server.closeAllConnections();
 await page.reload();
-await waitTotal('$223.02');
+await waitTotal('$248.62');
 
 // Nothing scrolls sideways on a small phone, in dark mode too
 await page.setViewportSize({ width: 320, height: 640 });

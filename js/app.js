@@ -1,6 +1,7 @@
 import * as db from './db.js';
 import { COMMON, CODES, currencyName, money, decimals, roundTo } from './currencies.js';
-import { parseExpenses, CATEGORIES, PAYMENTS } from './parse.js';
+import { parseExpenses, CATEGORIES } from './parse.js';
+import { BUILT_IN, cardLabel, paymentList, isCompany, cardProblem } from './cards.js';
 import { getRate, getEstimate, refreshLatest, canImprove } from './fx.js';
 import { usdOf, summarise, toCSV, toPDF } from './report.js';
 import { canListen, listen } from './speech.js';
@@ -52,6 +53,9 @@ const currencyOptions = (selected) => {
   const opt = (c) => html`<option value="${c}" ${new Raw(c === selected ? 'selected' : '')}>${c} ${currencyName(c)}</option>`;
   return html`${recent.map(opt)}<optgroup label="All others">${rest.map(opt)}</optgroup>`;
 };
+const ADD_CARD = '+ Add a card';
+const cards = () => state.settings.cards || [];
+const paymentOptions = (selected) => options([...paymentList(cards(), selected), ADD_CARD], selected);
 const options = (list, selected) => list.map((c) => html`<option ${new Raw(c === selected ? 'selected' : '')}>${c}</option>`);
 
 // ---------- home ----------
@@ -139,7 +143,7 @@ function form(e, i) {
     <div class="two"><label for="${id('category')}">Category<select id="${id('category')}" name="category">${options(CATEGORIES, e.category)}</select></label>
       <label for="${id('date')}">Date<input id="${id('date')}" name="date" type="date" value="${e.date}" max="${today()}"></label></div>
     <div class="two"><label for="${id('client')}">Client or guests<input id="${id('client')}" name="client" value="${e.client}" autocomplete="off"></label>
-      <label for="${id('payment')}">Paid with<select id="${id('payment')}" name="payment">${options(PAYMENTS, e.payment)}</select></label></div>
+      <label for="${id('payment')}">Paid with<select id="${id('payment')}" name="payment">${paymentOptions(e.payment)}</select></label></div>
     <div class="receipt"></div>
     <details ${new Raw(e.usdActual != null ? 'open' : '')}><summary>More</summary>
       <label for="${id('place')}">Place<input id="${id('place')}" name="place" value="${e.place}" autocomplete="off"></label>
@@ -191,7 +195,7 @@ function openForms(title, heard, extra) {
 }
 function review(text) {
   const t = trip();
-  const drafts = parseExpenses(text, { tripCurrency: t.currency, now: today(), payment: t.payment });
+  const drafts = parseExpenses(text, { tripCurrency: t.currency, now: today(), payment: t.payment, cards: cards() });
   if (!drafts.length) return typeIt();
   forms = drafts.map(({ unknownCurrency, ...d }) => ({ unknown: unknownCurrency, expense: { ...d, id: newId(), tripId: t.id, usdActual: null, heard: text }, isNew: true }));
   openForms(drafts.length > 1 ? `${drafts.length} expenses` : 'Is this right?', text,
@@ -213,6 +217,8 @@ async function save() {
   const rows = [], saved = [];
   forms.forEach((f, i) => {
     const e = { ...f.expense, ...values[i], hasReceipt: Boolean(f.receipt), createdAt: f.expense.createdAt || Date.now() + i };
+    // A deleted card keeps the kind it had
+    if (e.payment !== f.expense.payment || e.company == null) e.company = isCompany(e.payment, cards());
     if (e.currency !== f.expense.currency || e.date !== f.expense.date) { delete e.rate; delete e.rateDate; }
     rows.push(['expenses', e.id, e], ['receipts', e.id, f.receipt || undefined]);
     saved.push(e);
@@ -299,16 +305,17 @@ function trips() {
   openSheet(html`<h2>Your trips</h2><button class="go" data-act="new-trip">Start a trip</button>
     ${sorted.map((t) => html`<button class="row" data-act="pick-trip" data-id="${t.id}"><b>${t.name}${t.id === trip()?.id ? ' (open now)' : ''}</b><b class="num">${money(summarise(inTrip(t.id), state.estimates).total, 'USD')}</b><small>${showRange(t.start, t.end)}</small></button>`)}
     ${trip() ? html`<button class="alt" data-act="edit-trip">Edit ${trip().name}</button>` : ''}
+    <button class="alt" data-act="cards">Your cards</button>
     <div class="note"><b>Your records are only on this phone.</b> Save a backup now and then, and keep it in your email or cloud drive. Last backup: ${last ? showDate(last, { day: 'numeric', month: 'short', year: 'numeric' }) : 'never'}.<br><button data-act="backup">Save a backup</button><button data-act="restore">Restore</button></div>`);
 }
 function tripForm(t) {
   const prev = [...state.trips].sort((a, b) => b.createdAt - a.createdAt)[0];
-  const v = t || { name: '', start: today(), end: '', currency: prev?.currency || 'GBP', payment: prev?.payment || PAYMENTS[0], traveller: prev?.traveller || '', purpose: '' };
+  const v = t || { name: '', start: today(), end: '', currency: prev?.currency || 'GBP', payment: prev?.payment || BUILT_IN[0], traveller: prev?.traveller || '', purpose: '' };
   openSheet(html`<h2>${t ? 'Edit trip' : 'Start a trip'}</h2><form id="trip-form" data-id="${t?.id || ''}">
     <label for="t-name">Where to<input id="t-name" name="name" required placeholder="London, January" autocomplete="off" value="${v.name}"></label>
     <div class="two"><label for="t-start">From<input id="t-start" name="start" type="date" required value="${v.start}"></label><label for="t-end">To (optional)<input id="t-end" name="end" type="date" value="${v.end}"></label></div>
     <label for="t-currency">Money used there<select id="t-currency" name="currency">${currencyOptions(v.currency)}</select></label>
-    <label for="t-payment">Usually pay with<select id="t-payment" name="payment">${options(PAYMENTS, v.payment)}</select></label>
+    <label for="t-payment">Usually pay with<select id="t-payment" name="payment">${paymentOptions(v.payment)}</select></label>
     <label for="t-purpose">Reason for the trip (optional)<input id="t-purpose" name="purpose" value="${v.purpose}" autocomplete="off"></label>
     <label for="t-traveller">Your name, for the report (optional)<input id="t-traveller" name="traveller" value="${v.traveller}" autocomplete="name"></label>
     <button class="go">${t ? 'Save' : 'Start trip'}</button></form>${t ? html`<button class="alt danger" data-act="delete-trip" data-id="${t.id}">Delete trip</button>` : ''}`);
@@ -337,6 +344,73 @@ async function deleteTrip(id) {
   closeSheet(); render();
 }
 
+// ---------- cards ----------
+const cardBox = $('#card');
+function cardList() {
+  openSheet(html`<h2>Your cards</h2><p class="said">Add each card you use. Then say its name with an expense, such as “taxi 20 pounds on my Amex”.</p>
+    ${cards().map((c) => html`<button class="row" data-act="edit-card" data-id="${c.id}"><b>${cardLabel(c)}</b><b>Edit</b><small>${c.company ? 'Company pays' : 'Personal, to be paid back'}</small></button>`)}
+    <button class="go" data-act="new-card">Add a card</button>`);
+}
+let afterCard = null; // called with the new card's label, or null if closed without saving
+function cardForm(c, done) {
+  afterCard = done;
+  cardBox.innerHTML = html`<form class="sheet" data-id="${c?.id || ''}" novalidate><h2>${c ? 'Edit card' : 'Add a card'}</h2>
+    <label for="c-name">Name you will say<input id="c-name" name="name" maxlength="30" placeholder="Chase Sapphire" autocomplete="off" value="${c?.name || ''}"></label>
+    <label for="c-last4">Last 4 digits (optional)<input id="c-last4" name="last4" inputmode="numeric" maxlength="4" autocomplete="off" value="${c?.last4 || ''}"></label>
+    <label for="c-kind">Whose card is it<select id="c-kind" name="kind">${options(['Mine, to be paid back', 'Company card'], c?.company ? 'Company card' : '')}</select></label>
+    <p class="convert warn" role="alert"></p>
+    <button class="go">Save card</button>${c ? html`<button type="button" class="alt danger" data-act="delete-card" data-id="${c.id}">Delete card</button>` : ''}<button type="button" class="close" data-act="close-card">Close</button></form>`;
+  cardBox.showModal();
+  $('#c-name').focus();
+}
+cardBox.addEventListener('close', () => { const done = afterCard; afterCard = null; done?.(null); });
+cardBox.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, v = (n) => f.elements[n].value.trim().replace(/\s+/g, ' ');
+  const old = cards().find((c) => c.id === f.dataset.id);
+  const card = { id: old?.id || newId(), name: v('name'), last4: v('last4'), company: v('kind') === 'Company card' };
+  const others = cards().filter((c) => c.id !== card.id);
+  const problem = cardProblem(card, others);
+  if (problem) { $('.convert', f).textContent = problem; return; }
+  $('.go', f).disabled = true; // a double tap must not add it twice
+  await saveCards(old ? cards().map((c) => (c.id === old.id ? card : c)) : [...cards(), card], old && cardLabel(old), card);
+  const done = afterCard;
+  afterCard = null;
+  cardBox.close();
+  done?.(cardLabel(card));
+});
+// Stores the list, and carries a rename or a change of kind through to past expenses.
+async function saveCards(list, from, card) {
+  const to = card && cardLabel(card), rows = [['settings', 'cards', list]];
+  const expenses = state.expenses.map((e) => (from && card && e.payment === from ? { ...e, payment: to, company: card.company } : e));
+  const allTrips = state.trips.map((t) => (from && t.payment === from ? { ...t, payment: to || BUILT_IN[0] } : t));
+  expenses.forEach((e, i) => { if (e !== state.expenses[i]) rows.push(['expenses', e.id, e]); });
+  allTrips.forEach((t, i) => { if (t !== state.trips[i]) rows.push(['trips', t.id, t]); });
+  await db.write(rows);
+  state.settings.cards = list; state.expenses = expenses; state.trips = allTrips;
+  render();
+}
+async function deleteCard(id) {
+  const c = cards().find((x) => x.id === id);
+  if (!confirm(`Delete ${cardLabel(c)}? Expenses already paid with it keep its name.`)) return;
+  await saveCards(cards().filter((x) => x.id !== id), cardLabel(c), null);
+  cardBox.close();
+}
+// "+ Add a card" chosen in any "paid with" list
+const lastPayment = new WeakMap();
+sheet.addEventListener('focusin', (ev) => { if (ev.target.name === 'payment') lastPayment.set(ev.target, ev.target.value); });
+sheet.addEventListener('change', (ev) => {
+  const el = ev.target;
+  if (el.name !== 'payment') return;
+  if (el.value !== ADD_CARD) { lastPayment.set(el, el.value); return; }
+  const before = lastPayment.get(el) || $('option[selected]', el)?.value || BUILT_IN[0];
+  el.value = before;
+  cardForm(null, (label) => {
+    if (label) for (const s of $$('[name=payment]', sheet)) s.innerHTML = show(paymentOptions(s === el ? label : s.value));
+    lastPayment.set(el, el.value);
+  });
+});
+
 // ---------- report ----------
 let pdfReady = null;
 function report() {
@@ -351,7 +425,7 @@ function report() {
     ${s.estimated ? html`<p class="note">${s.estimated} converted with an estimated rate. Go online before sending.</p>` : ''}
     ${s.noReceipt ? html`<p class="said">${s.noReceipt} without a receipt photo.</p>` : ''}
     <button class="go" data-act="pdf">Send report (PDF)</button><button class="alt" data-act="csv">Send spreadsheet (CSV)</button>
-    ${table('Category', s.categories)}${table('Currency', s.currencies, true)}${s.clients.length ? table('Client', s.clients) : ''}`);
+    ${table('Category', s.categories)}${table('Currency', s.currencies, true)}${s.payments.length > 1 ? table('Card or cash', s.payments) : ''}${s.clients.length ? table('Client', s.clients) : ''}`);
   // Made ahead of the tap: iPhones only allow sharing straight after one.
   pdfReady = toPDF(t, list, { ...state.estimates }, (id) => db.get('receipts', id));
   pdfReady.catch(() => {});
@@ -372,7 +446,7 @@ async function send(blob, name, type) {
 async function backup() {
   const receipts = {};
   for (const e of state.expenses) if (e.hasReceipt) receipts[e.id] = await db.get('receipts', e.id);
-  const blob = new Blob([JSON.stringify({ app: 'trip-expenses', version: 1, trips: state.trips, expenses: state.expenses, receipts })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'trip-expenses', version: 1, cards: cards(), trips: state.trips, expenses: state.expenses, receipts })], { type: 'application/json' });
   if (await send(blob, `trip-expenses-backup-${today()}.json`, 'application/json')) { await setSetting('backup', today()); trips(); }
 }
 const isDate = (d) => /^\d{4}-\d\d-\d\d$/.test(d);
@@ -387,7 +461,10 @@ $('#restore').onchange = async (ev) => {
     if (!good) throw new Error('bad file');
     const receipts = Object.entries(d.receipts || {}).filter(([, v]) => String(v).startsWith('data:image/jpeg;base64,'));
     if (!confirm(`Add ${d.trips.length} trips and ${d.expenses.length} expenses from this backup? Anything already here with the same record is replaced by the backup's copy.`)) return;
-    await db.write([...d.trips.map((t) => ['trips', t.id, t]), ...d.expenses.map((e) => ['expenses', e.id, e]), ...receipts.map(([k, v]) => ['receipts', k, v])]);
+    const have = new Set(cards().flatMap((c) => [c.id, cardLabel(c)]));
+    const extra = (Array.isArray(d.cards) ? d.cards : []).filter((c) => c.id && typeof c.name === 'string' && c.name && !have.has(c.id) && !have.has(cardLabel(c)))
+      .map((c) => ({ id: c.id, name: c.name, last4: /^\d{4}$/.test(c.last4) ? c.last4 : '', company: Boolean(c.company) }));
+    await db.write([['settings', 'cards', [...cards(), ...extra]], ...d.trips.map((t) => ['trips', t.id, t]), ...d.expenses.map((e) => ['expenses', e.id, e]), ...receipts.map(([k, v]) => ['receipts', k, v])]);
     await load();
     if (!trip() && d.trips.length) await setSetting('trip', [...d.trips].sort((a, b) => b.start.localeCompare(a.start))[0].id);
     closeSheet(); render(); convertPending(); toast('Backup restored');
@@ -405,6 +482,8 @@ const actions = {
   'no-photo': (el) => { forms[+el.dataset.i].receipt = null; drawReceipt(+el.dataset.i); },
   'new-trip': () => tripForm(), 'edit-trip': () => tripForm(trip()), 'delete-trip': (el) => deleteTrip(el.dataset.id),
   'pick-trip': async (el) => { await setSetting('trip', el.dataset.id); closeSheet(); render(); },
+  cards: cardList, 'new-card': () => cardForm(null, cardList), 'edit-card': (el) => cardForm(cards().find((c) => c.id === el.dataset.id), cardList),
+  'delete-card': (el) => deleteCard(el.dataset.id), 'close-card': () => cardBox.close(),
   restore: () => $('#restore').click(),
   pdf: async (el) => {
     el.disabled = true;
@@ -425,7 +504,7 @@ sheet.addEventListener('input', (ev) => { if (/^(amount|usdActual)$/.test(ev.tar
 // ---------- start ----------
 async function load() {
   [state.trips, state.expenses] = await Promise.all([db.all('trips'), db.all('expenses')]);
-  for (const k of ['trip', 'hideInstall', 'backup']) state.settings[k] = await db.get('settings', k);
+  for (const k of ['trip', 'hideInstall', 'backup', 'cards']) state.settings[k] = await db.get('settings', k);
 }
 try {
   await load();

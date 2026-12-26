@@ -1,11 +1,12 @@
 // Keeps the app on the phone so it opens with no signal.
 // VERSION and FILES are written by `npm run stamp`; run it after any change.
-const VERSION = 'aa38b1846ed7';
+const VERSION = 'a0d34ae3c6b7';
 const FILES = [
   './',
   'styles.css',
   'manifest.webmanifest',
   'js/app.js',
+  'js/cards.js',
   'js/currencies.js',
   'js/dates.js',
   'js/db.js',
